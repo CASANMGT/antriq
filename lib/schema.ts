@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import type { Queryable } from "./db";
+
 /**
  * AntriQ schema v3 — brands → branches.
  *
@@ -200,3 +203,26 @@ export const SCHEMA_STATEMENTS: string[] = [
 ];
 
 export const PRIMARY_BRANCH_ID = 1;
+
+/** Called under the Postgres initialization transaction/advisory lock. */
+export async function applySchema(db: Queryable): Promise<void> {
+  const fingerprint = createHash("sha256").update(JSON.stringify(SCHEMA_STATEMENTS)).digest("hex");
+  const key = `schema:${fingerprint}`;
+  const tables = await db.query<{ name: string | null }>(
+    "select to_regclass('public.app_meta')::text as name",
+  );
+  if (tables[0]?.name) {
+    const applied = await db.query<{ key: string }>("select key from app_meta where key = $1", [key]);
+    if (applied.length > 0) return;
+  }
+
+  // Even idempotent ALTER TABLE takes exclusive locks. Do not repeat DDL on
+  // every serverless cold start while guest polls and host actions are active.
+  for (const statement of SCHEMA_STATEMENTS) {
+    await db.query(statement);
+  }
+  // Record only after every statement succeeds. A changed schema gets a new
+  // fingerprint; a failed migration remains retryable. Postgres commits this
+  // marker atomically with the DDL using the caller's existing transaction.
+  await db.query("insert into app_meta (key, value) values ($1, 'done') on conflict (key) do nothing", [key]);
+}

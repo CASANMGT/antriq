@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import {
   ArrowUpRight,
   BellRing,
@@ -28,6 +28,7 @@ import { Mascot } from "@/components/Mascot";
 import { Notice, type NoticeState } from "@/components/Notice";
 import { useLang } from "@/components/LanguageProvider";
 import { dayInTz, formatDayLong, relativeTime } from "@/lib/time";
+import { usePolling } from "@/lib/use-polling";
 import { postJson } from "@/lib/client-api";
 import { format } from "@/lib/i18n";
 import { zoneLabel } from "@/lib/labels";
@@ -62,22 +63,22 @@ export function OverviewBoard({
     setData(initial);
   }, [initial]);
 
-  useEffect(() => {
-    const timer = window.setInterval(async () => {
-      if (document.hidden) return;
-      try {
-        const response = await fetch(`/api/owner/overview?days=7&branch=${overviewScope}`, { cache: "no-store" });
-        if (response.status === 401) {
-          router.push("/login?next=/dashboard");
-          return;
-        }
-        if (response.ok) setData((await response.json()) as OwnerOverview);
-      } catch {
-        // Keep the last snapshot.
+  const fetchOverview = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`/api/owner/overview?days=7&branch=${overviewScope}`, { cache: "no-store", signal });
+      if (signal.aborted) return;
+      if (response.status === 401) {
+        router.push("/login?next=/dashboard");
+        return;
       }
-    }, 8000);
-    return () => window.clearInterval(timer);
+      if (!response.ok) return;
+      const next = (await response.json()) as OwnerOverview;
+      if (!signal.aborted) setData(next);
+    } catch {
+      // Keep the last snapshot.
+    }
   }, [overviewScope, router]);
+  usePolling(fetchOverview, 8000);
 
   const { branch, brand, stats, today, week, hourly, activity, tables, waiting } = data;
   const status = branch.waitlistStatus;

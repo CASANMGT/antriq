@@ -26,10 +26,13 @@ import { Notice, type NoticeState } from "@/components/Notice";
 import { Modal } from "@/components/Modal";
 import { useLang } from "@/components/LanguageProvider";
 import { postJson } from "@/lib/client-api";
-import { notify } from "@/lib/notify";
+import { notify, notificationPermission } from "@/lib/notify";
+import { usePolling } from "@/lib/use-polling";
 import { formatDayLong } from "@/lib/time";
 import { format } from "@/lib/i18n";import { APP_VERSION } from "@/lib/version";
 import type { TicketView } from "@/lib/types";
+
+const pollForNotifications = () => notificationPermission() === "granted";
 
 const FINAL_STATUSES = new Set(["completed", "no_show", "cancelled"]);
 const RATEABLE_STATUSES = new Set(["waiting", "called", "seated", "completed", "cancelled", "no_show"]);
@@ -57,32 +60,28 @@ export function TicketScreen({ token, initial }: { token: string; initial: Ticke
     setNotice({ message, tone });
   }, []);
 
-  const refresh = useCallback(async () => {
+  const fetchTicket = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetch(`/api/ticket/${token}`, { cache: "no-store" });
+      const response = await fetch(`/api/ticket/${token}`, { cache: "no-store", signal });
+      if (signal.aborted) return;
       if (response.status === 404) {
         setGone(true);
         return;
       }
       if (!response.ok) return;
       const next = (await response.json()) as TicketView;
-      setView(next);
+      if (!signal.aborted) setView(next);
     } catch {
       // Offline or transient network error: keep the last known ticket.
     }
   }, [token]);
 
-  useEffect(() => {
-    const timer = window.setInterval(refresh, 4000);
-    const onVisible = () => {
-      if (!document.hidden) refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [refresh]);
+  const refresh = usePolling(
+    fetchTicket,
+    4000,
+    !gone && view.entry.status !== "completed" && view.entry.status !== "cancelled",
+    pollForNotifications,
+  );
 
   useEffect(() => {
     const status = view.entry.status;
