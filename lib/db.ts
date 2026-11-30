@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import postgres from "postgres";
-import { SCHEMA_STATEMENTS } from "./schema";
+import { applySchema } from "./schema";
 import { hashPin } from "./pin";
 import { logoNikumaru, logoTenka, seedDatabase } from "./seed";
 
@@ -111,12 +111,6 @@ function createDatabase(): Database {
       await pglite.close();
     },
   };
-}
-
-async function applySchema(db: Queryable) {
-  for (const statement of SCHEMA_STATEMENTS) {
-    await db.query(statement);
-  }
 }
 
 async function runDataMigrations(db: Queryable) {
