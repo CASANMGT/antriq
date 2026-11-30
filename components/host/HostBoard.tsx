@@ -32,6 +32,7 @@ import { QueueDetailModal } from "@/components/host/QueueDetailModal";
 import { useLang } from "@/components/LanguageProvider";
 import { APP_VERSION } from "@/lib/version";
 import { logoutAction } from "@/app/actions/auth";
+import { usePolling } from "@/lib/use-polling";
 import { postJson } from "@/lib/client-api";
 import { notify } from "@/lib/notify";
 import { dayInTz, formatDayLong } from "@/lib/time";
@@ -131,35 +132,23 @@ export function HostBoard({
     setNotice({ message, tone });
   }, []);
 
-  const refresh = useCallback(async () => {
+  const fetchState = useCallback(async (signal: AbortSignal) => {
     try {
-      const response = await fetch(`/api/host/state?branch=${activeBranchId}`, { cache: "no-store" });
+      const response = await fetch(`/api/host/state?branch=${activeBranchId}`, { cache: "no-store", signal });
+      if (signal.aborted) return;
       if (response.status === 401) {
         router.push("/login?next=/host");
         return;
       }
       if (!response.ok) return;
-      setState((await response.json()) as HostState);
+      const next = (await response.json()) as HostState;
+      if (!signal.aborted) setState(next);
     } catch {
       // Keep the last board on a transient network blip.
     }
   }, [activeBranchId, router]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 4000);
-    const onVisible = () => {
-      if (!document.hidden) refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onVisible);
-    };
-  }, [refresh]);
+  const refresh = usePolling(fetchState, 4000);
 
   useEffect(() => {
     try {
